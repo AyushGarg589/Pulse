@@ -1,4 +1,4 @@
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, status , Query
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 
@@ -9,13 +9,16 @@ from .exceptions import (
     UnauthorizedException,
     UserNotFoundException,
 )
+from .schemas.pagination import PaginationParams
 
 
 oauth2_scheme = OAuth2PasswordBearer(
     tokenUrl="/auth/login"
 )
 
-
+"""============================================================================================================================================
+                                                GET CURRENT USER IDENTITY
+============================================================================================================================================"""
 def get_current_user(
     token: str = Depends(oauth2_scheme),
     db: Session = Depends(get_db)
@@ -49,3 +52,20 @@ def get_current_user(
         raise UserNotFoundException()
 
     return user
+
+
+
+"""============================================================================================================================================
+                                                PAGINATION 
+============================================================================================================================================"""
+
+def get_pagination(
+    page: int = Query(1, ge=1),
+    limit: int = Query(10, ge=1, le=100)
+) -> PaginationParams:
+
+    return PaginationParams(
+        page=page,
+        limit=limit,
+        skip=(page - 1) * limit
+    )
