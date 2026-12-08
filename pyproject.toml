@@ -1,0 +1,27 @@
+[project]
+name = "backend"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "AyushGarg589", email = "ayushaggarwal276@gmail.com" }
+]
+requires-python = ">=3.11"
+dependencies = [
+    "asyncpg>=0.32.0",
+    "fastapi[standard]>=0.165.1",
+    "passlib[bcrypt]>=1.9.6",
+    "pydantic>=2.14.4",
+    "python-dotenv>=1.2.4",
+    "python-jose[cryptography]>=3.5.0",
+    "python-multipart>=0.0.34",
+    "python-slugify>=9.2.0",
+    "sqlalchemy[asyncio]>=2.1.10",
+]
+
+[project.scripts]
+backend = "backend:main"
+
+[build-system]
+requires = ["uv_build>=0.13.1,<0.14.0"]
+build-backend = "uv_build"
