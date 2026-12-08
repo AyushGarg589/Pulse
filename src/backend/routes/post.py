@@ -1,17 +1,17 @@
-from fastapi import APIRouter , Depends , Path , status
+from fastapi import APIRouter, Depends, Path, Query, status
 from typing import Annotated
 from sqlalchemy.orm import Session 
-from sqlalchemy import and_
+from sqlalchemy import and_ , or_ , case , func
 
 from ..database import get_db
 from ..models.posts import Post
 from ..models.users import User
-from ..dependencies import get_current_user
+from ..dependencies import get_current_user , get_pagination
 from ..schemas.post_schema import PostResponse , PostCreate , PostUpdateSchema 
+from ..schemas.pagination import PaginationParams 
 from ..utils.slug import generate_unique_slug
-from ..exceptions import (
-    PostNotFoundException
-)
+from ..utils.response import success_response
+from ..exceptions import PostNotFoundException
 
 
 router = APIRouter(
@@ -19,32 +19,85 @@ router = APIRouter(
     tags=["Blog"]
 )
 
+
+"""=======================================================================================================================================
+                                                CREATE BLOGS
+======================================================================================================================================="""
+@router.get("/dashboard")
+def dashboard(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+
+  counts = (
+      db.query(
+          func.count(case((Post.status == "published", 1))).label("published"),
+          func.count(case((Post.status == "draft", 1))).label("draft"),
+      )
+      .filter(Post.author_id == current_user.id)
+      .first()
+  )
+
+  published_blogs = counts.published or 0
+  draft_blogs = counts.draft or 0
+  total_blogs = published_blogs + draft_blogs
+
+  return success_response(
+      "Data fetched Successfully",
+      {
+          "published_blogs_count": published_blogs,
+          "draft_blogs_count": draft_blogs,
+          "total_blogs_count": total_blogs,
+      },
+  )
+
+
 """=======================================================================================================================================
                                                 FETCH ALL BLOGS
 ======================================================================================================================================="""
 @router.get("/all-blogs" , response_model=PostResponse)
 def get_all_blogs(
+    search: str | None = Query(default=None, max_length=100),
+    pagination: PaginationParams = Depends(get_pagination),
     db : Session = Depends(get_db)
 ):
-    all_posts = (
-        db.query(Post).all()
+    query = (
+        db.query(Post)
+        .filter(Post.status == "published")
     )
 
-    if not all_posts:
-        raise PostNotFoundException()
+    if search and search.strip():
+        search_term = (
+            search.strip()
+            .replace("\\", "\\\\")
+            .replace("%", "\\%")
+            .replace("_", "\\_")
+        )
+        pattern = f"%{search_term}%"
+        query = query.filter(
+            or_(
+                Post.title.ilike(pattern, escape="\\"),
+                Post.content.ilike(pattern, escape="\\")
+            )
+        )
 
-    return {
-        "status" : "success",
-        "message" : "All Records Fetched Successfully",
-        "data" : all_posts
-    }
+    all_posts = (
+        query.order_by(Post.created_at.desc(), Post.id.desc())
+        .offset(pagination.skip)
+        .limit(pagination.limit)
+        .all()
+    )
 
+    return success_response(
+        "Published posts fetched successfully.",
+        all_posts
+    )
 
 
 """=======================================================================================================================================
                                                 CREATE BLOGS
 ======================================================================================================================================="""
-@router.post("/" , response_model=PostResponse)
+@router.post("/", response_model=PostResponse, status_code=status.HTTP_201_CREATED)
 def create_blog(
     blog_data : PostCreate,
     current_user : User = Depends(get_current_user),
@@ -61,35 +114,63 @@ def create_blog(
     db.commit()
     db.refresh(new_blog)
 
-    return {
-        "status" : "success",
-        "message" : "Post Created Successfully",
-        "data" : new_blog
-    }
-
+    return success_response(
+        "Post created successfully.",
+        new_blog
+    )
 
 """=======================================================================================================================================
                                                 FETCH CURRENT USER BLOGS
 ======================================================================================================================================="""
 @router.get("/" , response_model=PostResponse)
 def current_user_blogs(
+    pagination : PaginationParams = Depends(get_pagination),
     current_user : User = Depends(get_current_user),
     db : Session = Depends(get_db)
 ):
     get_current_user_blogs = (
         db.query(Post)
         .filter(Post.author_id == current_user.id)
+        .order_by(Post.created_at.desc(), Post.id.desc())
+        .offset(pagination.skip)
+        .limit(pagination.limit)
         .all()
     )
 
-    if not get_current_user_blogs:
-        raise PostNotFoundException()
+    return success_response(
+        "Your posts fetched successfully.",
+        get_current_user_blogs
+    )
 
-    return {
-        "status" : "success",
-        "message" : "All Blogs are fetched Successfully",
-        "data" : get_current_user_blogs
-    }
+
+
+"""=======================================================================================================================================
+                                                CURRENT USER - DRAFT BLOGS/POSTS
+======================================================================================================================================="""
+@router.get("/drafts", response_model=PostResponse)
+def get_draft_blog(
+    current_user : User = Depends(get_current_user),
+    db : Session = Depends(get_db),
+    pagination : PaginationParams = Depends(get_pagination)
+):
+    draft_blogs = (
+        db.query(Post)
+        .filter(
+            and_(
+                Post.status == "draft", 
+                Post.author_id == current_user.id
+            )
+        )
+        .order_by(Post.created_at.desc(), Post.id.desc())
+        .offset(pagination.skip)
+        .limit(pagination.limit)
+        .all()
+    )
+
+    return success_response(
+        "Your draft posts fetched successfully.",
+        draft_blogs
+    )
 
 
 """=======================================================================================================================================
@@ -130,11 +211,10 @@ def update_blog(
     db.commit()
     db.refresh(get_blog)
 
-    return {
-        "status" : "success",
-        "message" : "Blog Updated Successfully",
-        "data" : get_blog
-    }
+    return success_response(
+        "Post updated successfully.",
+        get_blog
+    )
 
 
 """=======================================================================================================================================
@@ -157,24 +237,28 @@ def get_blog_by_slug(
 
     get_blog = (
         db.query(Post)
-        .filter(Post.slug == slug)
+        .filter(
+            and_(
+                Post.status == "published",
+                Post.slug == slug
+            )
+        )
         .first()
     )
 
     if not get_blog:
         raise PostNotFoundException()
 
-    return {
-        "status" : "success",
-        "message" : "Blog Fetched Successfully",
-        "data" : get_blog
-    }
+    return success_response(
+        "Post fetched successfully.",
+        get_blog
+    )
 
 
 """=======================================================================================================================================
                                                 DELETE BLOG BY SLUG
 ======================================================================================================================================="""
-@router.delete("/{slug}" , status_code=status.HTTP_200_OK)
+@router.delete("/{slug}", response_model=PostResponse, status_code=status.HTTP_200_OK)
 def delete_blog(
     slug : Annotated[
         str , 
@@ -203,16 +287,15 @@ def delete_blog(
     db.delete(blog)
     db.commit()
 
-    return {
-        "status" : "suceess",
-        "message" : "Blog Deleted Successfully"
-    }
+    return success_response(
+        "Post deleted successfully."
+    )
 
 
 """=======================================================================================================================================
                                                 PUBLISH BLOG BY SLUG
 ======================================================================================================================================="""
-@router.patch("/{slug}/publish")
+@router.patch("/{slug}/publish", response_model=PostResponse)
 def publish_slug(
     slug : Annotated[
         str , 
@@ -230,20 +313,22 @@ def publish_slug(
         db.query(Post).filter(
             and_(
                 Post.author_id == current_user.id,
-                Post.slug == slug 
+                Post.slug == slug
             )
         ).first()
     )
 
     if not blog:
         raise PostNotFoundException()
-    
-    blog.status = "published"
 
-    db.commit()
-    db.refresh(blog)
+    if blog.status != "published":
+        blog.status = "published"
+        db.commit()
+        db.refresh(blog)
 
-    return {
-        "status" : "success",
-        "message" : "Blog Published Successfully"
-    }
+    return success_response(
+        "Post published successfully.",
+        blog,
+    )
+
+
