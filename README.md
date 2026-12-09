@@ -24,3 +24,34 @@ Protected routes identify the user from the verified JWT `sub` claim. A
 separately supplied email does not change the token identity; anyone who has a
 valid bearer token can act as the user represented by that token until it
 expires or the signing key is rotated.
+
+## Database migrations
+
+Run database commands from the `Backend` directory. For a new database:
+
+```powershell
+uv run alembic upgrade head
+```
+
+For an existing database created before Alembic was added and without
+`posts.views`, stamp the legacy schema and apply subsequent migrations:
+
+```powershell
+uv run alembic stamp 0001_initial_schema
+uv run alembic upgrade head
+```
+
+If `posts.views` was already added manually, stamp the database at the last
+revision before the post-constraint migration, then upgrade:
+
+```powershell
+uv run alembic stamp 0002_add_post_views
+uv run alembic upgrade head
+```
+
+Only stamp `head` if the existing database already matches the current model
+schema, including the `posts.views` column and non-null `posts.content`:
+
+```powershell
+uv run alembic stamp head
+```
