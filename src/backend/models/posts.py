@@ -5,8 +5,10 @@ from sqlalchemy import CheckConstraint, String, Text, DateTime, ForeignKey, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from ..database import Base
+from .post_categories import post_categories
 
 if TYPE_CHECKING:
+    from .categories import Category
     from .users import User
 
 
@@ -29,6 +31,10 @@ class Post(Base):
     author: Mapped["User"] = relationship(
         back_populates="posts"
     )
+    categories: Mapped[list["Category"]] = relationship(
+        secondary="post_categories",
+        back_populates="posts",
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
@@ -40,6 +46,11 @@ class Post(Base):
     status: Mapped[str] = mapped_column(
         String(20),
         default="draft"
+    )
+
+    views: Mapped[int] = mapped_column(
+        default=0,
+        server_default="0",
     )
 
     @validates("status")

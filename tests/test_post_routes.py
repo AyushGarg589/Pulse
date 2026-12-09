@@ -110,6 +110,15 @@ class PostRouteTests(unittest.TestCase):
         self.assertEqual(body["message"], "Post published successfully.")
         self.assertEqual(body["data"]["status"], "published")
 
+    def test_get_published_post_increments_view_count(self):
+        created = self.create_post().json()["data"]
+        self.client.patch(f"/blog/{created['slug']}/publish")
+
+        response = self.client.get(f"/blog/{created['slug']}")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["data"]["views"], 1)
+
     def test_publishing_an_already_published_post_is_idempotent(self):
         created = self.create_post().json()["data"]
         path = f"/blog/{created['slug']}/publish"

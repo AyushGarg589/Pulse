@@ -1,17 +1,18 @@
 from fastapi import APIRouter, Depends, Path, Query, status
 from typing import Annotated
 from sqlalchemy.orm import Session 
-from sqlalchemy import and_ , or_ , case , func
+from sqlalchemy import and_ , or_ , case , func 
 
 from ..database import get_db
 from ..models.posts import Post
 from ..models.users import User
+from ..models.categories import Category
 from ..dependencies import get_current_user , get_pagination
 from ..schemas.post_schema import PostResponse , PostCreate , PostUpdateSchema 
 from ..schemas.pagination import PaginationParams 
 from ..utils.slug import generate_unique_slug
 from ..utils.response import success_response
-from ..exceptions import PostNotFoundException
+from ..exceptions import PostNotFoundException , InvalidCategoryIdsException
 
 
 router = APIRouter(
@@ -33,6 +34,7 @@ def dashboard(
       db.query(
           func.count(case((Post.status == "published", 1))).label("published"),
           func.count(case((Post.status == "draft", 1))).label("draft"),
+          func.coalesce(func.sum(Post.views) , 0).label("total_views"),
       )
       .filter(Post.author_id == current_user.id)
       .first()
@@ -41,6 +43,7 @@ def dashboard(
   published_blogs = counts.published or 0
   draft_blogs = counts.draft or 0
   total_blogs = published_blogs + draft_blogs
+  total_views = total_views or 0 
 
   return success_response(
       "Data fetched Successfully",
@@ -48,6 +51,7 @@ def dashboard(
           "published_blogs_count": published_blogs,
           "draft_blogs_count": draft_blogs,
           "total_blogs_count": total_blogs,
+          "total_views": total_views,
       },
   )
 
@@ -103,11 +107,25 @@ def create_blog(
     current_user : User = Depends(get_current_user),
     db : Session = Depends(get_db)
 ):
+    requested_ids = set(blog_data.category_ids or [])
+
+    categories = (
+        db.query(Category)
+        .filter(Category.id.in_(requested_ids))
+        .all()
+        if requested_ids
+        else []
+    )
+
+    if len(categories) != len(requested_ids):
+        raise InvalidCategoryIdsException()
+    
     new_blog = Post(
         title=blog_data.title,
         slug=generate_unique_slug(blog_data.title),
         content=blog_data.content,
-        author_id=current_user.id
+        author_id=current_user.id,
+        categories=categories
     )
 
     db.add(new_blog)
@@ -191,6 +209,7 @@ def update_blog(
     current_user : User = Depends(get_current_user),
     db : Session = Depends(get_db)
 ):
+    
     get_blog = (
         db.query(Post).filter(
             and_(
@@ -205,8 +224,26 @@ def update_blog(
 
     updated_data = post_data.model_dump(exclude_unset=True)
 
-    for key , val in updated_data.items():
-        setattr(get_blog , key , val)
+    category_ids = updated_data.pop("category_ids", None)
+
+    if "category_ids" in post_data.model_fields_set and category_ids is not None:
+        requested_ids = set(category_ids)
+
+        categories = (
+            db.query(Category)
+            .filter(Category.id.in_(requested_ids))
+            .all()
+            if requested_ids
+            else []
+        )
+
+        if len(categories) != len(requested_ids):
+            raise InvalidCategoryIdsException()
+
+        get_blog.categories = categories
+
+    for key, val in updated_data.items():
+        setattr(get_blog, key, val)
 
     db.commit()
     db.refresh(get_blog)
@@ -248,6 +285,10 @@ def get_blog_by_slug(
 
     if not get_blog:
         raise PostNotFoundException()
+
+    get_blog.views += 1
+    db.commit()
+    db.refresh(get_blog)
 
     return success_response(
         "Post fetched successfully.",

@@ -1,12 +1,15 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator , PositiveInt
+
+from .category_schema import CategoryResponse
 
 
 class PostCreate(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     content: str = Field(min_length=1)
+    category_ids : list[PositiveInt] | None = Field(default=None , min_length=1)
 
     @field_validator("title")
     @classmethod
@@ -32,6 +35,8 @@ class PostResponseDataSchema(BaseModel):
     slug: str
     content: str
     status: Literal["draft", "published"]
+    views: int
+    categories: list[CategoryResponse] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
 
@@ -45,6 +50,7 @@ class PostResponse(BaseModel):
 class PostUpdateSchema(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
     content: str | None = Field(default=None, min_length=1)
+    category_ids : list[PositiveInt] | None = Field(default=None)
 
     @field_validator("title")
     @classmethod
