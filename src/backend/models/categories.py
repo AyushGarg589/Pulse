@@ -1,4 +1,4 @@
-from sqlalchemy.orm import Mapped, mapped_column , relationship
+from sqlalchemy.orm import Mapped, mapped_column , relationship , validates
 from sqlalchemy import String
 
 from ..database import Base

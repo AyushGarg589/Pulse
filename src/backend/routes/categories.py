@@ -3,9 +3,12 @@ from sqlalchemy.orm import Session
 from typing import Annotated
 
 from ..schemas.category_schema import CategoryCreate , CategoryUpdate
-from ..dependencies import get_db
+from ..schemas.pagination import PaginationParams
+from ..dependencies import get_db , get_pagination
 from ..models.categories import Category
-from ..utils.slug import generate_unique_slug
+from ..models.posts import Post
+from ..utils.slug import generate_category_slug
+from ..utils.services import clean_name
 from ..utils.response import success_response
 from ..exceptions import (
     CategoryAlreadyExistsException,
@@ -34,9 +37,11 @@ def create_category(
     if existing_category:
         raise CategoryAlreadyExistsException()
 
+    name = clean_name(category_data.name)
+
     category = Category(
-        name = category_data.name,
-        slug = generate_unique_slug(category_data.name)
+        name = name,
+        slug = generate_category_slug(category_data.name)
     )
 
     db.add(category)
@@ -129,8 +134,33 @@ def update_category_by_slug(
         exclude_unset=True 
     )
 
-    for key , val in updated_data.items():
-        setattr(existing_category , key , val)
+    if "name" in updated_data:
+        name = updated_data["name"]
+        duplicate_name = (
+            db.query(Category)
+            .filter(
+                Category.name == name,
+                Category.id != existing_category.id,
+            )
+            .first()
+        )
+        if duplicate_name:
+            raise CategoryAlreadyExistsException()
+
+        slug = generate_category_slug(name)
+        duplicate_slug = (
+            db.query(Category)
+            .filter(
+                Category.slug == slug,
+                Category.id != existing_category.id,
+            )
+            .first()
+        )
+        if duplicate_slug:
+            raise CategoryAlreadyExistsException()
+
+        existing_category.name = name
+        existing_category.slug = slug
 
     db.commit()
     db.refresh(existing_category)
@@ -172,5 +202,7 @@ def delete_category_by_slug(
     return success_response(
         "Category deleted Successfully"
     )
+
+
 
 

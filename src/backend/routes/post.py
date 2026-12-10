@@ -22,7 +22,7 @@ router = APIRouter(
 
 
 """=======================================================================================================================================
-                                                CREATE BLOGS
+                                                BLOGS DATA DASHBOARD 
 ======================================================================================================================================="""
 @router.get("/dashboard")
 def dashboard(
@@ -54,6 +54,48 @@ def dashboard(
           "total_views": total_views,
       },
   )
+
+
+
+"""=======================================================================================================================================
+                                                CREATE BLOGS
+======================================================================================================================================="""
+@router.post("/", response_model=PostResponse, status_code=status.HTTP_201_CREATED)
+def create_blog(
+    blog_data : PostCreate,
+    current_user : User = Depends(get_current_user),
+    db : Session = Depends(get_db)
+):
+    requested_ids = set(blog_data.category_ids or [])
+
+    categories = (
+        db.query(Category)
+        .filter(Category.id.in_(requested_ids))
+        .all()
+        if requested_ids
+        else []
+    )
+
+    if len(categories) != len(requested_ids):
+        raise InvalidCategoryIdsException()
+    
+    new_blog = Post(
+        title=blog_data.title,
+        slug=generate_unique_slug(blog_data.title),
+        content=blog_data.content,
+        author_id=current_user.id,
+        categories=categories
+    )
+
+    db.add(new_blog)
+    db.commit()
+    db.refresh(new_blog)
+
+    return success_response(
+        "Post created successfully.",
+        new_blog
+    )
+
 
 
 """=======================================================================================================================================
@@ -98,44 +140,46 @@ def get_all_blogs(
     )
 
 
-"""=======================================================================================================================================
-                                                CREATE BLOGS
-======================================================================================================================================="""
-@router.post("/", response_model=PostResponse, status_code=status.HTTP_201_CREATED)
-def create_blog(
-    blog_data : PostCreate,
-    current_user : User = Depends(get_current_user),
+
+"""==========================================================================================================================================
+                                                SEARCH BLOG BY CATEGORY  
+=========================================================================================================================================="""
+@router.get("/category/{category}", response_model=PostResponse)
+def get_category_blogs(
+    category : Annotated[
+        str, 
+        Path(
+            min_length=1, 
+            max_length=50,
+            examples=["tech" , "entertainment" , "Web Development"]
+        )
+    ],
+    pagination : PaginationParams = Depends(get_pagination),
     db : Session = Depends(get_db)
 ):
-    requested_ids = set(blog_data.category_ids or [])
-
-    categories = (
-        db.query(Category)
-        .filter(Category.id.in_(requested_ids))
+    posts = (
+        db.query(Post)
+        .filter(
+            Post.status == "published",
+            Post.categories.any(
+                or_(
+                    Category.slug == category,
+                    Category.name == category,
+                )
+            ),
+        )
+        .order_by(Post.updated_at.desc())
+        .offset(pagination.skip)
+        .limit(pagination.limit)
         .all()
-        if requested_ids
-        else []
     )
-
-    if len(categories) != len(requested_ids):
-        raise InvalidCategoryIdsException()
-    
-    new_blog = Post(
-        title=blog_data.title,
-        slug=generate_unique_slug(blog_data.title),
-        content=blog_data.content,
-        author_id=current_user.id,
-        categories=categories
-    )
-
-    db.add(new_blog)
-    db.commit()
-    db.refresh(new_blog)
 
     return success_response(
-        "Post created successfully.",
-        new_blog
+        "Blogs fetched Successfully",
+        posts
     )
+
+
 
 """=======================================================================================================================================
                                                 FETCH CURRENT USER BLOGS
@@ -262,13 +306,13 @@ def get_blog_by_slug(
     slug : Annotated[
             str , 
             Path(
-                min_length=8,
+                min_length=1,
                 max_length=200,
                 pattern="^[a-z0-9-]+$",
                 examples=["my-first-blog-post-8asre78g"]
             )
         ],
-    current_user : User = Depends(get_current_user),
+    pagination: PaginationParams = Depends(get_pagination),
     db : Session = Depends(get_db)
 ):
 
@@ -283,16 +327,38 @@ def get_blog_by_slug(
         .first()
     )
 
-    if not get_blog:
+    if get_blog:
+        get_blog.views += 1
+        db.commit()
+        db.refresh(get_blog)
+
+        return success_response(
+            "Post fetched successfully.",
+            get_blog
+        )
+
+    category = (
+        db.query(Category)
+        .filter(Category.slug == slug)
+        .first()
+    )
+    if not category:
         raise PostNotFoundException()
 
-    get_blog.views += 1
-    db.commit()
-    db.refresh(get_blog)
-
+    category_posts = (
+        db.query(Post)
+        .filter(
+            Post.status == "published",
+            Post.categories.any(Category.id == category.id),
+        )
+        .order_by(Post.updated_at.desc())
+        .offset(pagination.skip)
+        .limit(pagination.limit)
+        .all()
+    )
     return success_response(
-        "Post fetched successfully.",
-        get_blog
+        "Blogs fetched Successfully",
+        category_posts
     )
 
 
@@ -371,5 +437,7 @@ def publish_slug(
         "Post published successfully.",
         blog,
     )
+
+
 
 

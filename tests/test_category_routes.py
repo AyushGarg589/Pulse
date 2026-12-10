@@ -40,11 +40,28 @@ class CategoryRouteTests(unittest.TestCase):
     def test_patch_updates_category_name(self):
         response = self.client.patch(
             "/categories/technology-1234567",
-            json={"name": "Science"},
+            json={"name": "  Science  "},
         )
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["data"]["name"], "Science")
+        self.assertEqual(response.json()["data"]["slug"], "science")
+
+    def test_patch_rejects_duplicate_category_name(self):
+        self.session.add(Category(name="Science", slug="science"))
+        self.session.commit()
+
+        response = self.client.patch(
+            "/categories/technology-1234567",
+            json={"name": "Science"},
+        )
+
+        self.assertEqual(response.status_code, 409)
+
+    def test_patch_rejects_empty_update(self):
+        response = self.client.patch("/categories/technology-1234567", json={})
+
+        self.assertEqual(response.status_code, 422)
 
 
 if __name__ == "__main__":
